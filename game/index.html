@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOLTLINE FERRY — 60-second neon lane-switch ferry</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#030612}
+  #stage{position:absolute;left:50%;top:50%;width:1024px;height:640px;transform-origin:center}
+  canvas{position:absolute;inset:0;width:1024px;height:640px;display:block}
+  #hud{touch-action:none;cursor:pointer}
+  #status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl" width="1024" height="640" aria-label="VOLTLINE FERRY: tap to switch lanes toward the lit dock, near misses raise the fare multiplier to x8, a crash throws passengers overboard"></canvas>
+  <canvas id="hud" width="1024" height="640"></canvas>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+<script type="module" src="./src/voltline-ferry.js"></script>
+</body>
+</html>
