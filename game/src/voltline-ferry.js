@@ -58,7 +58,20 @@ function freshRun() {
     buoysSpawned: 0, dockTimer: 7, invuln: 0, shake: 0, flash: 0, scroll: 0, tide: 0,
   };
 }
-S = freshRun(); S.lane = 4; S.ferryY = laneY(4); S.dockLane = 3; S.multiplier = 8; S.score = 1240; S.timeLeft = 37; S.district = 2;
+// Clean attract cover: pre-run state (60s, 0 fares, 12 aboard) with the giant
+// ferry threading the gap between a barge above and a patrol skiff below.
+// No HUD numbers on the cover, so shot progression reads forward into play
+// (33s / 685 FARES) and game over (0s / 1685 FARES).
+function attractState() {
+  const s = freshRun();
+  s.lane = 2; s.ferryY = laneY(2); s.dockLane = 2;
+  s.hazards = [
+    { kind: 'barge', lane: 1, x: 838, y: 298, counted: true, phase: 1.2, drift: 1 },
+    { kind: 'patrolSkiff', lane: 3, x: 838, y: 482, counted: true, phase: 1.2, drift: 1 },
+  ];
+  return s;
+}
+S = attractState();
 
 // ---------- audio (optional synth, starts on first input) ----------
 let audio = null;
@@ -238,9 +251,11 @@ function drawRiver(d, t) {
     ctx.lineWidth = i === S.dockLane ? 4 : 2.5;
     ctx.setLineDash([34, 26]); ctx.lineDashOffset = -(S.scroll % 60);
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = i === S.dockLane ? '#7dffd4' : 'rgba(140,220,255,.75)';
-    ctx.font = 'bold 17px system-ui'; ctx.textAlign = 'left';
-    ctx.fillText(`LANE ${i + 1}`, 14, y - 44);
+    if (state !== 'title') { // lane labels are play/over proof, never cover clutter
+      ctx.fillStyle = i === S.dockLane ? '#7dffd4' : 'rgba(140,220,255,.75)';
+      ctx.font = 'bold 17px system-ui'; ctx.textAlign = 'left';
+      ctx.fillText(`LANE ${i + 1}`, 14, y - 44);
+    }
   }
   // moving current streaks
   for (let i = 0; i < 44; i++) {
@@ -278,7 +293,11 @@ function drawPassenger(x, y, s, color, wave) {
 }
 const PASSENGER_COLORS = ['#ffd166', '#ff6b9d', '#7dffd4', '#b46bff', '#4cc9f0', '#ff9f43'];
 function drawFerry(t) {
-  const x = 315, y = S.ferryY + Math.sin(t * 3.2) * 3, s = laneScale(S.lane) * 1.24;
+  // Cover: giant ferry centred on the gap. Play/over: normal lane scale.
+  const cover = state === 'title';
+  const x = cover ? 398 : 315;
+  const y = (cover ? 388 : S.ferryY) + Math.sin(t * 3.2) * 3;
+  const s = cover ? 1.86 : laneScale(S.lane) * 1.24;
   // wake + contact shadow
   ctx.fillStyle = 'rgba(0,0,0,.42)'; ctx.beginPath(); ctx.ellipse(x, y + 44 * s, 128 * s, 17 * s, 0, 0, 7); ctx.fill();
   for (let i = 0; i < 5; i++) { ctx.strokeStyle = `rgba(140,240,255,${0.5 - i * 0.09})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x - 96 * s - i * 26, y + 34 * s + i * 4); ctx.quadraticCurveTo(x - 150 * s - i * 30, y + 22 * s, x - 196 * s - i * 34, y + 38 * s); ctx.stroke(); }
@@ -359,7 +378,10 @@ function drawPickup(p, t) {
     ctx.strokeStyle = '#ff9f43'; ctx.lineWidth = 13 * s; ctx.beginPath(); ctx.arc(x, y, 26 * s, 0, 7); ctx.stroke();
     ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 13 * s;
     for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(x, y, 26 * s, i * 1.571 + 0.3, i * 1.571 + 0.95); ctx.stroke(); }
-    ctx.fillStyle = '#ff9f43'; ctx.font = `900 ${Math.round(16 * s)}px system-ui`; ctx.textAlign = 'center'; ctx.fillText('RESCUE +2', x, y + 56 * s);
+    // dark pill behind the label so glow/hazard art can never swallow it
+    ctx.fillStyle = 'rgba(2,10,28,.88)'; rr(ctx, x - 62 * s, y + 42 * s, 124 * s, 30 * s, 15 * s); ctx.fill();
+    ctx.strokeStyle = '#ff9f43'; ctx.lineWidth = 2 * s; rr(ctx, x - 62 * s, y + 42 * s, 124 * s, 30 * s, 15 * s); ctx.stroke();
+    ctx.fillStyle = '#ffb52e'; ctx.font = `900 ${Math.round(19 * s)}px system-ui`; ctx.textAlign = 'center'; ctx.fillText('RESCUE +2', x, y + 64 * s);
   }
 }
 function drawForeground(d, t) {
@@ -391,7 +413,8 @@ function drawScene(t) {
   const d = DISTRICTS[S.district];
   ctx.save();
   if (S.shake > 0) ctx.translate((nextRandom() - 0.5) * S.shake, (nextRandom() - 0.5) * S.shake);
-  drawSkyline(d, t); drawRiver(d, t); drawDock(d, t);
+  drawSkyline(d, t); drawRiver(d, t);
+  if (state !== 'title') drawDock(d, t); // no DOCK/TAP signage on the clean cover
   const sorted = [...S.hazards].sort((a, b) => a.lane - b.lane);
   for (const p of S.pickups) drawPickup(p, t);
   for (const h of sorted) if (h.lane < S.lane) drawHazard(h, t);
@@ -412,6 +435,7 @@ function panel(x, y, w, h, stroke) {
 }
 function drawHud(t) {
   hud.clearRect(0, 0, W, H);
+  if (state === 'title') { drawTitle(t); return; } // cover: no HUD bar, no ABOARD pill
   const d = DISTRICTS[S.district];
   panel(14, 12, 996, 86, d.glow);
   hud.textAlign = 'left'; hud.fillStyle = '#ffffff'; hud.font = '900 34px system-ui';
@@ -422,11 +446,11 @@ function drawHud(t) {
   hud.textAlign = 'center'; hud.fillStyle = S.timeLeft <= 10 ? '#ff4d6d' : '#ffffff'; hud.font = '900 52px system-ui';
   hud.fillText(`${Math.ceil(S.timeLeft)}s`, 512, 66);
   hud.font = 'bold 16px system-ui'; hud.fillStyle = '#9fd8ff'; hud.fillText('60-SECOND RUN', 512, 90);
-  // score + fares
-  hud.textAlign = 'right'; hud.fillStyle = '#7dffd4'; hud.font = '900 40px system-ui';
-  hud.fillText(`${S.score}`, 806, 56);
+  // score, always labelled FARES so the big number can never read bare
+  hud.textAlign = 'right'; hud.fillStyle = '#7dffd4'; hud.font = '900 37px system-ui';
+  hud.fillText(`${S.score} FARES`, 812, 56);
   hud.font = 'bold 18px system-ui'; hud.fillStyle = '#c9f7ff';
-  hud.fillText(`FARES ${S.fares}/${DOCK_FARE_TOTAL} · BUOYS ${S.buoys}/${RESCUE_BUOY_TOTAL}`, 806, 84);
+  hud.fillText(`FARES ${S.fares}/${DOCK_FARE_TOTAL} · BUOYS ${S.buoys}/${RESCUE_BUOY_TOTAL}`, 812, 84);
   // giant multiplier
   hud.textAlign = 'center';
   hud.fillStyle = S.multiplier >= 8 ? '#ffe95e' : S.multiplier >= 4 ? '#ffb52e' : '#19e3ff';
@@ -442,7 +466,7 @@ function drawHud(t) {
   }
   if (state === 'play') {
     hud.textAlign = 'center'; hud.font = 'bold 19px system-ui'; hud.fillStyle = 'rgba(230,250,255,.92)';
-    hud.fillText('TAP / SPACE = switch lane toward ★ DOCK · ↑↓ direct · near miss = multiplier up · crash = -3 overboard', 512, 626);
+    hud.fillText('TAP / SPACE = switch lane toward ★ DOCK · near miss = x up · crash = -3 overboard', 512, 626);
   }
   for (const f of S.floaters) {
     hud.globalAlpha = Math.min(1, f.life * 1.6); hud.textAlign = 'center';
@@ -451,33 +475,44 @@ function drawHud(t) {
     hud.fillStyle = f.color; hud.fillText(f.text, f.x, f.y);
   }
   hud.globalAlpha = 1;
-  if (state === 'title') drawTitle(t);
   if (state === 'over') drawGameOver(t);
 }
 function drawTitle(t) {
-  // cover = mid-crossing, not a menu: ferry + hazards stay visible below the title block
+  // Clean attract cover: ONE title, ONE hook, ONE counts strip, ONE start pill.
+  // The giant ferry threads the barge/patrol gap below; nothing overlaps text.
   hud.textAlign = 'center';
-  hud.font = '900 80px system-ui'; hud.lineWidth = 12; hud.strokeStyle = 'rgba(0,0,24,.9)';
-  hud.strokeText('VOLTLINE FERRY', 512, 196);
-  const g = hud.createLinearGradient(220, 0, 804, 0);
+  // dashed thread line from the ferry bow through the gap, x8 badge in the gap
+  hud.strokeStyle = 'rgba(255,233,94,.85)'; hud.lineWidth = 4;
+  hud.setLineDash([16, 14]); hud.lineDashOffset = -(t * 90 % 30);
+  hud.beginPath(); hud.moveTo(648, 388); hud.lineTo(986, 388); hud.stroke(); hud.setLineDash([]);
+  hud.fillStyle = '#ffe95e';
+  hud.beginPath(); hud.moveTo(1002, 388); hud.lineTo(976, 372); hud.lineTo(976, 404); hud.closePath(); hud.fill();
+  hud.fillStyle = 'rgba(2,10,28,.9)'; rr(hud, 786, 356, 104, 64, 32); hud.fill();
+  hud.strokeStyle = '#ffe95e'; hud.lineWidth = 3.5; rr(hud, 786, 356, 104, 64, 32); hud.stroke();
+  hud.fillStyle = '#ffe95e'; hud.font = '900 46px system-ui';
+  hud.fillText('x8', 838, 404);
+  // title
+  hud.font = '900 86px system-ui'; hud.lineWidth = 13; hud.strokeStyle = 'rgba(0,0,24,.92)';
+  hud.strokeText('VOLTLINE FERRY', 512, 96);
+  const g = hud.createLinearGradient(200, 0, 824, 0);
   g.addColorStop(0, '#19e3ff'); g.addColorStop(0.55, '#7dffd4'); g.addColorStop(1, '#ff3d7e');
-  hud.fillStyle = g; hud.fillText('VOLTLINE FERRY', 512, 196);
-  panel(202, 212, 620, 104, '#ffe95e');
-  hud.fillStyle = '#ffe95e'; hud.font = '900 42px system-ui';
-  hud.fillText('THREAD THE GAP FOR x8', 512, 260);
-  hud.fillStyle = '#ffffff'; hud.font = '900 26px system-ui';
-  hud.fillText('12 aboard — one crash throws them overboard', 512, 300);
-  panel(172, 326, 680, 40, '#19e3ff');
-  hud.font = 'bold 21px system-ui'; hud.fillStyle = '#c9f7ff';
-  hud.fillText('TAP switches lane toward the lit dock · near misses bank x2→x8', 512, 353);
-  hud.font = '900 20px system-ui'; hud.fillStyle = '#ffffff';
-  hud.lineWidth = 5; hud.strokeStyle = 'rgba(0,0,24,.9)';
-  hud.strokeText('5 lanes · 6 districts · 4 hazards · 18 fares · 3 buoys · 9 medals', 512, 392);
-  hud.fillText('5 lanes · 6 districts · 4 hazards · 18 fares · 3 buoys · 9 medals', 512, 392);
-  panel(552, 574, 456, 52, '#7dffd4');
-  const pulse = 0.8 + Math.sin(t * 4) * 0.2;
-  hud.globalAlpha = pulse; hud.fillStyle = '#7dffd4'; hud.font = '900 31px system-ui';
-  hud.fillText('▶ TAP / SPACE TO SAIL — 60s', 780, 610); hud.globalAlpha = 1;
+  hud.fillStyle = g; hud.fillText('VOLTLINE FERRY', 512, 96);
+  // hook (no box)
+  hud.font = '900 41px system-ui'; hud.lineWidth = 8; hud.strokeStyle = 'rgba(0,0,24,.92)';
+  hud.strokeText('THREAD THE GAP FOR x8', 512, 152);
+  hud.fillStyle = '#ffe95e'; hud.fillText('THREAD THE GAP FOR x8', 512, 152);
+  hud.font = '900 27px system-ui'; hud.lineWidth = 6;
+  hud.strokeText('12 ABOARD — ONE CRASH THROWS THEM OVERBOARD', 512, 190);
+  hud.fillStyle = '#ffffff'; hud.fillText('12 ABOARD — ONE CRASH THROWS THEM OVERBOARD', 512, 190);
+  // counts strip
+  panel(122, 524, 780, 42, '#19e3ff');
+  hud.font = '900 22px system-ui'; hud.fillStyle = '#c9f7ff';
+  hud.fillText('5 LANES · 6 DISTRICTS · 4 HAZARDS · 18 FARES · 9 MEDALS', 512, 553);
+  // start pill
+  panel(242, 578, 540, 54, '#7dffd4');
+  const pulse = 0.82 + Math.sin(t * 4) * 0.18;
+  hud.globalAlpha = pulse; hud.fillStyle = '#7dffd4'; hud.font = '900 30px system-ui';
+  hud.fillText('▶ TAP / SPACE TO SAIL — 60s', 512, 615); hud.globalAlpha = 1;
 }
 function drawGameOver(t) {
   hud.fillStyle = 'rgba(2,6,22,.68)'; hud.fillRect(0, 0, W, H);
@@ -488,18 +523,21 @@ function drawGameOver(t) {
   hud.fillText(`${S.passengers}/12 SAVED · ${S.lost} OVERBOARD`, 512, 240);
   hud.fillStyle = '#7dffd4'; hud.font = '900 64px system-ui';
   hud.fillText(`${S.score} FARES`, 512, 312);
-  hud.fillStyle = '#c9f7ff'; hud.font = 'bold 23px system-ui';
-  hud.fillText(`best ${S.best || S.score} · near misses ${S.nearMisses} · best x${S.bestMult} · dock fares ${S.fares}/${DOCK_FARE_TOTAL} · crashes ${S.crashes}`, 512, 352);
-  // 9 medal stamps
+  hud.fillStyle = '#c9f7ff'; hud.font = 'bold 22px system-ui';
+  hud.fillText(`best ${S.best || S.score} · near misses ${S.nearMisses} · best x${S.bestMult} · crashes ${S.crashes}`, 512, 352);
+  // 9 medal stamps: earned = gold star; unearned = dim fill + X so a locked
+  // medal can never read as claimed (e.g. ALL 12 SAVED at 9/12 saved)
   hud.font = 'bold 15px system-ui';
   MEDALS.forEach(([name, test], i) => {
     const x = 262 + (i % 3) * 200, y = 382 + Math.floor(i / 3) * 44, earned = test(S);
-    hud.fillStyle = earned ? 'rgba(255,233,94,.22)' : 'rgba(120,140,180,.14)';
+    hud.fillStyle = earned ? 'rgba(255,233,94,.22)' : 'rgba(38,48,78,.55)';
     rr(hud, x - 88, y - 24, 176, 36, 18); hud.fill();
-    hud.strokeStyle = earned ? '#ffe95e' : 'rgba(150,170,210,.5)'; hud.lineWidth = 2; rr(hud, x - 88, y - 24, 176, 36, 18); hud.stroke();
-    hud.fillStyle = earned ? '#ffe95e' : '#8fa8c8';
-    hud.fillText(`${earned ? '★' : '☆'} ${name}`, x, y);
+    hud.strokeStyle = earned ? '#ffe95e' : 'rgba(110,128,168,.45)'; hud.lineWidth = 2; rr(hud, x - 88, y - 24, 176, 36, 18); hud.stroke();
+    hud.fillStyle = earned ? '#ffe95e' : '#7186ab';
+    hud.fillText(`${earned ? '★' : '✕'} ${name}`, x, y);
   });
+  hud.font = 'bold 16px system-ui'; hud.fillStyle = '#9fd8ff';
+  hud.fillText('★ = EARNED    ✕ LOCKED = NOT YET EARNED', 512, 522);
   const pulse = 0.75 + Math.sin(t * 4) * 0.25;
   hud.globalAlpha = pulse; hud.fillStyle = '#7dffd4'; hud.font = '900 34px system-ui';
   hud.fillText('↻ TAP / SPACE TO SAIL AGAIN', 512, 592); hud.globalAlpha = 1;
@@ -566,10 +604,9 @@ function present(t) {
 function presetHazard(kind, lane, x) { return { kind, lane, x, y: laneY(lane), counted: true, phase: 1.2, drift: 1 }; }
 function applyShotPreset(name) {
   if (name === 'cover') {
-    S = freshRun(); state = 'title';
-    Object.assign(S, { elapsed: 23, timeLeft: 37, district: 2, lane: 4, ferryY: laneY(4), dockLane: 3, multiplier: 8, bestMult: 8, score: 1240, fares: 7, nearMisses: 9 });
-    S.hazards = [presetHazard('barge', 1, 128), presetHazard('whirlpool', 0, 884), presetHazard('mine', 3, 706), presetHazard('patrolSkiff', 2, 884)];
-    S.pickups = [{ kind: 'fare', lane: 4, x: 716, y: laneY(4), phase: 1 }, { kind: 'buoy', lane: 3, x: 552, y: laneY(3), phase: 2 }];
+    // pre-run attract (60s / 0 FARES / 12 aboard, no HUD numbers shown):
+    // progression cover -> play 33s/685 -> over 0s/1685 only moves forward
+    S = attractState(); state = 'title';
   } else if (name === 'play') {
     S = freshRun(); state = 'play';
     Object.assign(S, { elapsed: 27, timeLeft: 33, district: 2, lane: 2, ferryY: laneY(2), dockLane: 3, multiplier: 4, bestMult: 4, score: 685, fares: 5, nearMisses: 6, passengers: 12 });
